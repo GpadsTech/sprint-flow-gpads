@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SprintFlow">
+  <rect width="64" height="64" rx="14" fill="#4A7BC7"/>
+  <path d="M17 40.5 28.5 17h7L47 40.5h-7.2l-2.3-5.2H26.1l-2.3 5.2H17Zm11.6-11h6.4L31.8 22l-3.2 7.5Z" fill="#fff"/>
+  <path d="M18 46h28" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+</svg>

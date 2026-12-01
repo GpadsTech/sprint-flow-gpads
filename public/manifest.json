@@ -1,0 +1,17 @@
+{
+  "name": "SprintFlow IDIS",
+  "short_name": "SprintFlow",
+  "description": "Gestão de sprints, projetos e tarefas do SprintFlow IDIS.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#4A7BC7",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
