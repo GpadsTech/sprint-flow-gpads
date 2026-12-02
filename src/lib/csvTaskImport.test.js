@@ -41,6 +41,18 @@ test('CSV task import preserves the mapped description in the Task payload', () 
 
 test('CSV task import keeps description separate from observations', () => {
   const [task] = buildCsvTaskPayloads({
+    rows: [['Tarefa', '', '', '', '', 'Descrição original', '', '', 'Observação separada']],
+    mapping: { title: '0', description: '5', observations: '8' },
+    members: [],
+    sprintId: 'sprint-1',
+  });
+
+  assert.equal(task.description, 'Descrição original');
+  assert.equal(task.observations, 'Observação separada');
+});
+
+test('CSV task import sends an empty observations field when the column is not mapped', () => {
+  const [task] = buildCsvTaskPayloads({
     rows: [['Tarefa', '', '', '', '', 'Descrição original', '', '']],
     mapping: { title: '0', description: '5' },
     members: [],
@@ -48,5 +60,5 @@ test('CSV task import keeps description separate from observations', () => {
   });
 
   assert.equal(task.description, 'Descrição original');
-  assert.equal(Object.hasOwn(task, 'observations'), false);
+  assert.equal(task.observations, '');
 });
