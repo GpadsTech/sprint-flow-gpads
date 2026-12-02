@@ -58,7 +58,9 @@ export default async function fileRoutes(fastify) {
     try {
       stored = await storage.put({ key, body: part.file, mimeType });
     } catch (error) {
-      if (error.code === 'FST_REQ_FILE_TOO_LARGE' || error.statusCode === 413) {
+      // A partial object must never survive a failed upload.
+      await cleanupStoredObject({ storage, key, request, reason: 'upload_failed' });
+      if (error.code === 'FST_REQ_FILE_TOO_LARGE' || error.statusCode === 413 || error.code === 'FILE_TOO_LARGE') {
         throw badRequest(`The file exceeds the ${config.MAX_UPLOAD_BYTES}-byte limit`, 'FILE_TOO_LARGE');
       }
       throw error;
@@ -92,6 +94,10 @@ export default async function fileRoutes(fastify) {
     ) {
       throw forbidden('Permission denied', 'PERMISSION_DENIED');
     }
+    // The signed URL leaves the application origin. The redirect itself must
+    // never be cached or leak the file name through the Referer header.
+    reply.header('cache-control', 'no-store, private');
+    reply.header('referrer-policy', 'no-referrer');
     if (file.storage_driver === 's3') {
       const s3Storage = createS3Adapter();
       const url = await s3Storage.signedUrl({ key: file.storage_key });

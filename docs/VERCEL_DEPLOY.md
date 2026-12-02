@@ -26,7 +26,7 @@ consulte [PRODUCTION.md](PRODUCTION.md).
 - A função reaproveita o Fastify e seus hooks de autenticação, CSRF e autorização.
 - Em produção na Vercel, a configuração recusa storage local ou uploads maiores que 3 MiB.
 - `DATABASE_SSL_CA` aceita caminho de arquivo local ou conteúdo PEM, para cadastrar o CA do Supabase como variável da Vercel.
-- `npm run migrate:storage:s3` copia arquivos locais para o bucket, verifica cada objeto e só então atualiza o metadado no banco. As cópias locais são mantidas.
+- `npm run migrate:storage:s3` copia arquivos locais para o bucket, compara tamanho e SHA-256 com o banco, confere o objeto gravado e só então atualiza o metadado. O script gera `data/storage-s3-migration-report.json` com o resultado por arquivo e mantém as cópias locais.
 
 ## O que o operador precisa configurar
 
@@ -44,7 +44,7 @@ consulte [PRODUCTION.md](PRODUCTION.md).
 2. Bloquear acesso público e criar credencial restrita ao bucket/prefixo da aplicação, com leitura, gravação, exclusão e consulta de metadados de objetos.
 3. Habilitar criptografia no bucket. Configurar região e endpoint somente conforme o provedor escolhido.
 4. Antes do deploy, preencher localmente as variáveis S3 no ambiente usado para operar a migração, sem enviá-las pelo chat.
-5. Executar `npm run migrate:storage:s3` e confirmar a mensagem de sucesso. O script não apaga as cópias locais.
+5. Executar `npm run migrate:storage:s3` e confirmar a mensagem de sucesso. O script não apaga as cópias locais e grava `data/storage-s3-migration-report.json`; revise o relatório antes de continuar. As cópias locais só podem ser removidas depois do aceite do cutover, e a remoção precisa ser registrada na janela de mudança.
 6. Confirmar que todos os registros da tabela `files` apontam para `s3` e testar leitura autorizada pelo app.
 
 ### 3. Variáveis na Vercel

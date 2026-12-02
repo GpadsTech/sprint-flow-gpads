@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allowedTaskPatch, canCreate, canDelete, canRead, canUpdate } from '../entities/permissions.js';
+import { allowedTaskPatch, canBulkCreate, canCreate, canDelete, canRead, canUpdate } from '../entities/permissions.js';
 
 const admin = { id: 'admin-1', role: 'admin' };
 const member = { id: 'member-1', role: 'user' };
@@ -12,6 +12,13 @@ test('admin-only entities cannot be created by ordinary users', () => {
   assert.equal(canCreate('Task', member), false);
   assert.equal(canCreate('BacklogItem', member), false);
   assert.equal(canCreate('Project', admin), true);
+});
+
+test('bulk creation is reserved for administrators', () => {
+  assert.equal(canBulkCreate('Task', admin), true);
+  assert.equal(canBulkCreate('Task', member), false);
+  assert.equal(canBulkCreate('TaskActivity', member), false);
+  assert.equal(canBulkCreate('Task', null), false);
 });
 
 test('effective task update permissions preserve audited member workflow access', () => {

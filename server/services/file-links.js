@@ -35,6 +35,33 @@ export async function linkFilesToEntity(database, { entityType, entityId, urls }
   return result.rowCount || 0;
 }
 
+// Same rule as linkFilesToEntity, applied to a batch of entities in a single
+// statement. Used by bulk imports, where one statement per record would turn a
+// thousand-row import into two thousand round trips.
+export async function linkFilesToEntities(database, { entityType, links }) {
+  if (!entityType || !Array.isArray(links) || !links.length) return 0;
+  const entityIds = [];
+  const fileIds = [];
+  for (const link of links) {
+    if (!link?.entityId) continue;
+    for (const id of collectFileIds(link.urls)) {
+      entityIds.push(link.entityId);
+      fileIds.push(id);
+    }
+  }
+  if (!fileIds.length) return 0;
+  const result = await database.query(
+    `UPDATE files
+        SET entity_type = $1,
+            entity_id = links.entity_id
+      FROM unnest($2::text[], $3::text[]) AS links(entity_id, file_id)
+      WHERE files.id = links.file_id
+        AND files.entity_type IS NULL`,
+    [entityType, entityIds, fileIds],
+  );
+  return result.rowCount || 0;
+}
+
 export function entityFileUrls(entityName, payload) {
   if (!payload || typeof payload !== 'object') return [];
   if (entityName === 'Task' && Array.isArray(payload.attachments)) {

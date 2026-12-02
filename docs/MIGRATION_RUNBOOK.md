@@ -299,6 +299,7 @@ O importador deve:
 - manter referências órfãs literalmente em uma carga controlada, sem fabricar registros;
 - persistir arquivos e substituir URLs legadas por `/api/files/{id}`;
 - reverter a transação e remover objetos novos se uma URL legada continuar presente;
+- abortar a importação se o artefato não deixar nenhum administrador ativo;
 - importar e reportar também as quatro coleções presentes no artefato final, sem assumir vazio para coleções ausentes.
 
 O relatório precisa mostrar, no mínimo:
@@ -405,6 +406,42 @@ Execute somente depois da Fase 1, da Fase 5 estendida e da reconciliação:
 - [ ] SMTP real, OIDC real, webhook SMS real e endpoint LLM real foram verificados **somente se estiverem no escopo habilitado**.
 
 **Gate:** todos os smoke tests aplicáveis aprovados e evidências sanitizadas anexadas ao registro da mudança.
+
+## Limitações de autorização conhecidas no piloto
+
+A revisão de segurança do backend encontrou três pontos que **não** são regressões de
+importação, mas que precisam de decisão explícita antes de expor a aplicação a um
+grupo maior que a equipe atual:
+
+1. **Leitura de entidades filhas não é escopada por projeto.** A leitura do
+   registro `Project` exige criador, membro ou administrador, mas `Task`,
+   `Sprint`, `Note`, `Comment`, `BacklogItem` e `Meeting` são legíveis por
+   qualquer usuário autenticado. A correção exige uma coluna `project_id` em
+   `tasks` (hoje o vínculo é o texto livre `tasks.project`), uma migração
+   progressiva e a reconciliação dos 308 tasks importados antes de o filtro ser
+   ativado. Não ative o filtro sem essa reconciliação: tarefas ficariam
+   invisíveis para quem não constar em `projects.members`.
+2. **Lista de usuários é um roster.** `listUsers` e a listagem de `User`
+   devolvem e-mail, papel e estado das contas para qualquer usuário
+   autenticado. É compatível com o comportamento da equipe única; se o piloto
+   incluir clientes externos, restrinja a listagem a campos públicos.
+3. **Convite para conta existente.** `inviteTeamMember` reaproveita uma conta
+   já cadastrada e sobrescreve perfil e estado. O operador deve evitar o
+   reenviar convite para e-mail já registrado e usar a edição de perfil.
+
+Registre a decisão (aceitar no piloto ou corrigir antes do cutover) na janela de
+mudança, com o nome do responsável.
+
+## Restauração de contas após um restore
+
+O backup **não** inclui `password_hash` nem `phone_encrypted`. O relatório de
+backup declara esses campos em `omitted_fields` e as exigências em
+`restore_requirements`. Consequências práticas:
+
+- toda conta restaurada entra com `force_password_reset` e precisa redefinir a
+  senha por e-mail (ou por um administrador, com SMTP configurado);
+- a importação é abortada se o artefato não deixar nenhum administrador ativo;
+- as contas importadas não recuperam MFA nem identidades OIDC anteriores.
 
 ## Fase 8 — Cutover
 
