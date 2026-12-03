@@ -56,6 +56,7 @@ export function buildCsvTaskPayloads({
     return {
       title,
       description: get('description') || '',
+      observations: get('observations') || '',
       project: get('project') || '',
       sprint_id: sprintId,
       owner_id: ownerId,

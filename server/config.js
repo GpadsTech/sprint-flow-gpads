@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 
 const rootDir = resolve(import.meta.dirname, '..');
@@ -9,7 +9,7 @@ function loadDotEnv(file) {
   if (!existsSync(file)) return;
   const content = readFileSync(file, 'utf8');
   for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    const line = rawLine.trim().replace(/^export\s+/, '');
     if (!line || line.startsWith('#')) continue;
     const separator = line.indexOf('=');
     if (separator < 1) continue;
@@ -18,6 +18,7 @@ function loadDotEnv(file) {
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
     }
+    value = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name) => process.env[name] ?? match);
     if (!(key in process.env)) process.env[key] = value;
   }
 }
@@ -79,6 +80,8 @@ const envSchema = z
     RATE_LIMIT_MFA_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(5),
     RATE_LIMIT_MFA_RESEND_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(3),
     RATE_LIMIT_MFA_CHALLENGE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(10),
+    RATE_LIMIT_ENTITY_BULK_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(1000).default(30),
+    RATE_LIMIT_ENTITY_BULK_IP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10000).default(300),
 
     SMTP_HOST: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
@@ -99,6 +102,8 @@ const envSchema = z
     S3_SECRET_ACCESS_KEY: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
     S3_FORCE_PATH_STYLE: booleanFromEnv.default(false),
     S3_SIGNED_URL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+    AWS_ACCESS_KEY_ID: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
+    AWS_SECRET_ACCESS_KEY: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
     MAX_UPLOAD_BYTES: z.coerce.number().int().min(1024).max(100 * 1024 * 1024).default(10 * 1024 * 1024),
     ALLOWED_MIME_TYPES: z
       .string()
@@ -171,6 +176,17 @@ const envSchema = z
     if (env.STORAGE_DRIVER === 's3' && !env.S3_BUCKET) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['S3_BUCKET'], message: 'S3_BUCKET is required when STORAGE_DRIVER=s3' });
     }
+    if (env.STORAGE_DRIVER === 's3') {
+      const hasExplicitCredentials = Boolean(env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY);
+      const hasAmbientCredentials = Boolean(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
+      if (!hasExplicitCredentials && !hasAmbientCredentials) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['S3_ACCESS_KEY_ID'],
+          message: 'S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required when STORAGE_DRIVER=s3',
+        });
+      }
+    }
     if (env.NODE_ENV === 'production' && env.VERCEL) {
       if (env.STORAGE_DRIVER !== 's3') {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['STORAGE_DRIVER'], message: 'STORAGE_DRIVER=s3 is required on Vercel because function filesystems are ephemeral' });
@@ -188,6 +204,21 @@ export function parseServerEnvironment(environment = process.env) {
     throw new Error(`Invalid server configuration: ${details}`);
   }
   return parsed.data;
+}
+
+// The CA certificate is resolved while the process boots, so a wrong path or a
+// missing file fails with a clear configuration error instead of a generic 500
+// in the middle of a request.
+export function resolveDatabaseSslCa(value) {
+  if (!value) return undefined;
+  if (value.includes('-----BEGIN CERTIFICATE-----')) {
+    return value.replace(/\\n/g, '\n');
+  }
+  const candidate = isAbsolute(value) ? value : resolve(rootDir, value);
+  if (!existsSync(candidate)) {
+    throw new Error(`Invalid server configuration: DATABASE_SSL_CA: file not found (${value})`);
+  }
+  return readFileSync(candidate, 'utf8');
 }
 
 const env = parseServerEnvironment(process.env);
@@ -217,6 +248,7 @@ export const config = Object.freeze({
   ),
   sessionTtlMs: env.SESSION_TTL_HOURS * 60 * 60 * 1000,
   mfaChallengeTtlMs: env.MFA_CHALLENGE_TTL_SECONDS * 1000,
+  databaseSslCa: resolveDatabaseSslCa(env.DATABASE_SSL_CA),
   allowedMimeTypes: new Set(
     env.ALLOWED_MIME_TYPES.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
   ),
@@ -232,6 +264,10 @@ export const config = Object.freeze({
     mfaSetupVerify: Object.freeze({ maxAttempts: env.RATE_LIMIT_MFA_MAX_ATTEMPTS }),
     mfaResend: Object.freeze({ maxAttempts: env.RATE_LIMIT_MFA_RESEND_MAX_ATTEMPTS }),
     mfaChallenge: Object.freeze({ maxAttempts: env.RATE_LIMIT_MFA_CHALLENGE_MAX_ATTEMPTS }),
+    entityBulk: Object.freeze({
+      maxAttempts: env.RATE_LIMIT_ENTITY_BULK_MAX_ATTEMPTS,
+      ipMaxAttempts: env.RATE_LIMIT_ENTITY_BULK_IP_MAX_ATTEMPTS,
+    }),
   }),
   trustedProxy: Object.freeze(
     env.TRUSTED_PROXY_CIDRS.split(',').map((value) => value.trim()).filter(Boolean),

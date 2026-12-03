@@ -36,7 +36,11 @@ function originAllowed(origin) {
 }
 
 export async function buildApp(options = {}) {
-  const app = Fastify({
+  // A fábrica pode ser injetada pelo entrypoint (por exemplo `server.js` na
+  // Vercel), que precisa importar `fastify` diretamente para ser reconhecido
+  // como entrypoint pelo builder da Vercel.
+  const createApp = options.fastifyFactory ?? Fastify;
+  const app = createApp({
     logger: options.logger ?? { level: config.LOG_LEVEL },
     bodyLimit: options.bodyLimit ?? config.MAX_UPLOAD_BYTES + 1024 * 1024,
     trustProxy: options.trustProxy ?? (config.trustedProxy.length ? [...config.trustedProxy] : false),

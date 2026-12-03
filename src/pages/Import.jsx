@@ -42,6 +42,7 @@ const FIELDS = [
   { key: 'start_date', label: 'Início' },
   { key: 'completed', label: 'Concluída (sim/não)' },
   { key: 'description', label: 'Descrição' },
+  { key: 'observations', label: 'Observações' },
   { key: 'project', label: 'Projeto (texto)' },
   { key: 'priority', label: 'Prioridade' },
 ];
@@ -52,7 +53,8 @@ const AUTO = {
   'due date': 'due_date', 'prazo': 'due_date', 'data de vencimento': 'due_date', 'vencimento': 'due_date', 'due': 'due_date', 'deadline': 'due_date',
   'start date': 'start_date', 'inicio': 'start_date', 'início': 'start_date', 'start': 'start_date', 'data de inicio': 'start_date',
   'completed': 'completed', 'concluida': 'completed', 'concluída': 'completed', 'completo': 'completed', 'done': 'completed',
-  'notes': 'description', 'descricao': 'description', 'descrição': 'description', 'observacoes': 'description', 'observações': 'description', 'detalhes': 'description',
+  'notes': 'description', 'descricao': 'description', 'descrição': 'description', 'detalhes': 'description',
+  'observations': 'observations', 'observacoes': 'observations', 'observações': 'observations', 'comentarios': 'observations', 'comentários': 'observations',
   'projects': 'project', 'projeto': 'project', 'project': 'project',
   'priority': 'priority', 'prioridade': 'priority',
 };

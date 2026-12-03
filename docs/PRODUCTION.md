@@ -4,6 +4,8 @@
 
 Este documento descreve como operar a aplicação independente SprintFlow. Ele não declara a aplicação liberada para produção: os gates de código, migração, segurança, dados e infraestrutura ainda precisam ser atendidos.
 
+> **Hospedagem confirmada: Vercel.** O alvo final aprovado é a Vercel, com PostgreSQL e storage S3 do Supabase. O guia de publicação correspondente é [VERCEL_DEPLOY.md](VERCEL_DEPLOY.md). Este documento cobre o modelo de processo Node.js autohospedado, que permanece disponível para environments de staging ou para uma reversão de infraestrutura.
+
 > **Cutover de dados bloqueado.** O backup de referência contém seis coleções; `BacklogItem`, `Meeting`, `TaskActivity` e `TimeEntry` ainda não foram fornecidas nem importadas. As 27 ocorrências órfãs em 9 valores são preservadas literalmente e aguardam reconciliação e aprovação formal. Os 10 arquivos legados foram extraídos, mas sua persistência no storage de destino ainda não foi comprovada. A plataforma antiga está desativada: nenhuma autenticação, extração remota ou publicação por ela faz parte do fluxo. As quatro coleções dependem de um artefato alternativo fornecido pelo responsável por dados ou de uma decisão formal de aceitá-las como indisponíveis. Consulte [MIGRATION_RUNBOOK.md](MIGRATION_RUNBOOK.md).
 
 O frontend e a API usam a mesma origem. O frontend consome somente `/api`; o edge separa rotas de API/health do conteúdo estático.

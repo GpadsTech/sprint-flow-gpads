@@ -467,6 +467,13 @@ export async function importBackup(path = null, {
       });
       const remaining = await findRemainingLegacyUrls(client, filePlan.legacyHosts);
       if (remaining.count) throw new LegacyUrlValidationError(remaining.rows);
+      // A restore that leaves no active administrator locks the whole team out.
+      const administrators = await client.query(
+        "SELECT count(*)::integer AS count FROM users WHERE role = 'admin' AND disabled = false",
+      );
+      if (!administrators.rows[0].count) {
+        throw new Error('The backup does not contain an active administrator account. The import was rolled back.');
+      }
     });
   } catch (error) {
     const cleanupFailures = await cleanupUploadedFiles(storageAdapter, uploadedKeys);

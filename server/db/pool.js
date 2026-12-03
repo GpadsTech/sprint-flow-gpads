@@ -1,5 +1,4 @@
 import pg from 'pg';
-import { readFileSync } from 'node:fs';
 import config from '../config.js';
 
 const { Pool } = pg;
@@ -18,11 +17,7 @@ export function getPool() {
       ssl: config.DATABASE_SSL
         ? {
           rejectUnauthorized: true,
-          ...(config.DATABASE_SSL_CA
-            ? { ca: config.DATABASE_SSL_CA.includes('-----BEGIN CERTIFICATE-----')
-              ? config.DATABASE_SSL_CA
-              : readFileSync(config.DATABASE_SSL_CA, 'utf8') }
-            : {}),
+          ...(config.databaseSslCa ? { ca: config.databaseSslCa } : {}),
         }
         : false,
       idleTimeoutMillis: 30_000,
@@ -44,12 +39,22 @@ export async function closePool() {
   }
 }
 
-export async function withTransaction(work, { client = null } = {}) {
+const TRANSACTION_ISOLATIONS = new Map([
+  ['REPEATABLE READ READ ONLY', 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'],
+]);
+
+export async function withTransaction(work, { client = null, isolation = null } = {}) {
   const database = client || getPool();
   const ownsClient = !client;
   const connection = ownsClient ? await database.connect() : client;
   try {
     await connection.query('BEGIN');
+    const isolationStatement = isolation ? TRANSACTION_ISOLATIONS.get(isolation) : null;
+    if (isolation && !isolationStatement) {
+      throw new Error(`Unsupported transaction isolation: ${isolation}`);
+    }
+    // The isolation level must be the first statement after BEGIN.
+    if (isolationStatement) await connection.query(isolationStatement);
     const result = await work(connection);
     await connection.query('COMMIT');
     return result;

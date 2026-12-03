@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { getPool, withTransaction } from '../db/pool.js';
 import { badRequest, conflict } from '../lib/errors.js';
 import { getEntityDefinition, safeUser } from './definitions.js';
-import { entityFileUrls, linkFilesToEntity, removedEntityFileUrls } from '../services/file-links.js';
+import { entityFileUrls, linkFilesToEntities, linkFilesToEntity, removedEntityFileUrls } from '../services/file-links.js';
+
+// Maximum number of rows sent in a single bulk INSERT statement.
+const BULK_INSERT_CHUNK = 200;
 
 const PARENT_REFERENCES = {
   Project: { field: 'project_id', tables: ['sprints', 'notes', 'backlog_items', 'meetings'] },
@@ -205,6 +208,22 @@ export async function listAllEntities(entityName, {
   pageSize = 1000,
   maxRows = 100000,
 } = {}) {
+  if (!client) {
+    // Every page must describe the same snapshot. Without a repeatable read, a
+    // row created between two pages shifts the offsets and a record can be
+    // returned twice or skipped.
+    return withTransaction(
+      (transaction) => listAllEntities(entityName, {
+        filter,
+        sort,
+        user,
+        client: transaction,
+        pageSize,
+        maxRows,
+      }),
+      { isolation: 'REPEATABLE READ READ ONLY' },
+    );
+  }
   const safePageSize = Math.max(1, Math.min(5000, Number(pageSize) || 1000));
   const safeMaxRows = Math.max(safePageSize, Math.min(250000, Number(maxRows) || 100000));
   const rows = [];
@@ -246,10 +265,41 @@ export async function getEntity(entityName, id, { user = null, client = null } =
   return serialized;
 }
 
+// Authorization checks never need the password hash or the encrypted phone, so
+// the users table is read with an explicit projection.
+const RAW_ENTITY_COLUMNS = {
+  users: [
+    'id',
+    'email',
+    'full_name',
+    'role',
+    'initials',
+    'color',
+    'role_title',
+    'cells',
+    'photo_url',
+    'email_verified',
+    'disabled',
+    'disabled_reason',
+    'force_password_reset',
+    'last_login_at',
+    'created_date',
+    'updated_date',
+    'created_by_id',
+    'created_by',
+  ],
+};
+
+function rawEntityQuery(definition) {
+  const columns = RAW_ENTITY_COLUMNS[definition.table];
+  if (!columns) return `SELECT * FROM "${definition.table}" WHERE id = $1`;
+  return `SELECT ${columns.map((column) => `"${column}"`).join(', ')} FROM "${definition.table}" WHERE id = $1`;
+}
+
 export async function getRawEntity(entityName, id, { client = null } = {}) {
   const definition = assertDefinition(entityName);
   const database = client || (await import('../db/pool.js')).getPool();
-  const result = await database.query(`SELECT * FROM "${definition.table}" WHERE id = $1`, [id]);
+  const result = await database.query(rawEntityQuery(definition), [id]);
   return result.rows[0] || null;
 }
 
@@ -342,9 +392,82 @@ export async function deleteEntity(entityName, id, { client = null } = {}) {
 }
 
 export async function bulkCreateEntities(entityName, items, { user, client = null } = {}) {
-  const output = [];
-  for (const item of items) output.push(await createEntity(entityName, item, { user, client }));
-  return output;
+  const definition = assertDefinition(entityName);
+  if (!items.length) return [];
+  const database = client || getPool();
+
+  const prepared = items.map((payload) => {
+    const fields = Object.keys(payload).filter((field) => Object.hasOwn(definition.fields, field));
+    return { id: randomUUID(), fields, payload };
+  });
+
+  // Lock every referenced parent once, in a stable order. Repeating the lock per
+  // record would multiply the round trips and could deadlock with a delete.
+  const parentLocks = new Map();
+  for (const item of prepared) {
+    for (const field of ['project_id', 'sprint_id']) {
+      if (item.fields.includes(field) && item.payload[field]) {
+        parentLocks.set(JSON.stringify([field, item.payload[field]]), { field, id: item.payload[field] });
+      }
+    }
+  }
+  const orderedParents = [...parentLocks.values()].sort((left, right) => (
+    `${left.field}:${left.id}`.localeCompare(`${right.field}:${right.id}`)
+  ));
+  for (const parent of orderedParents) {
+    await lockReferencedParent(database, parent.field, parent.id);
+  }
+
+  // Records with the same set of columns share a single multi-row statement.
+  const groups = new Map();
+  for (const item of prepared) {
+    const signature = item.fields.join(',');
+    if (!groups.has(signature)) groups.set(signature, []);
+    groups.get(signature).push(item);
+  }
+
+  const inserted = [];
+  for (const group of groups.values()) {
+    for (let start = 0; start < group.length; start += BULK_INSERT_CHUNK) {
+      const chunk = group.slice(start, start + BULK_INSERT_CHUNK);
+      const columns = [
+        'id',
+        ...chunk[0].fields.map((field) => dbColumn(entityName, field)),
+        'created_by_id',
+        'created_by',
+      ];
+      const values = [];
+      const rows = [];
+      for (const item of chunk) {
+        const rowValues = [item.id];
+        for (const field of item.fields) rowValues.push(normalizeValue(field, item.payload[field]));
+        rowValues.push(user?.id || null);
+        rowValues.push(user ? { id: user.id, email: user.email, full_name: user.full_name } : null);
+        const placeholders = rowValues.map((_, index) => `$${values.length + index + 1}`);
+        values.push(...rowValues);
+        rows.push(`(${placeholders.join(', ')})`);
+      }
+      const query = `INSERT INTO "${definition.table}" (${columns.map((column) => `"${column}"`).join(', ')}) VALUES ${rows.join(', ')} RETURNING *`;
+      const result = await database.query(query, values);
+      inserted.push(...result.rows);
+    }
+  }
+
+  // The response keeps the order of the request, regardless of the order the
+  // database returned the rows.
+  const byId = new Map(inserted.map((row) => [row.id, row]));
+  const ordered = prepared.map((item) => byId.get(item.id)).filter(Boolean);
+
+  const links = [];
+  for (const item of prepared) {
+    const urls = entityFileUrls(entityName, item.payload);
+    if (urls.length) links.push({ entityId: item.id, urls });
+  }
+  if (links.length) {
+    await linkFilesToEntities(database, { entityType: entityName, links });
+  }
+
+  return ordered.map((row) => serializeRow(entityName, row));
 }
 
 export async function countEntities(entityName, { client = null } = {}) {

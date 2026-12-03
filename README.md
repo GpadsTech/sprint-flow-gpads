@@ -96,7 +96,7 @@ O comando não cria usuários. O cadastro aberto permanece desabilitado por padr
 | API | Node.js 22+, Fastify 5, JavaScript ESM e Zod 4 |
 | Persistência | PostgreSQL via `pg`, migrações SQL, arquivos locais ou S3 |
 | Qualidade | ESLint 9, TypeScript 5 para checagem parcial, `node:test` e PGlite |
-| Hospedagem documentada | Vercel + Supabase PostgreSQL + S3; servidor Node.js também suportado |
+| Hospedagem documentada | Vercel (alvo final aprovado) + Supabase PostgreSQL + S3; servidor Node.js também suportado |
 
 O [inventário completo da stack](docs/STACK.md) detalha versões, bibliotecas em uso, componentes disponíveis e integrações opcionais.
 
@@ -185,7 +185,9 @@ O worker termina após o lote; entrega contínua exige agendamento externo. Sem 
 
 ## Publicação
 
-**Servidor Node.js:** configure `NODE_ENV=production`, banco, segredos distintos de 32+ caracteres, `COOKIE_SECURE=true`, origem HTTPS e storage persistente. Para servir a SPA pelo backend, defina explicitamente `SERVE_FRONTEND=true`: o `.env.example` usa `false` para desenvolvimento.
+**Alvo final aprovado: Vercel + Supabase PostgreSQL + S3.** Siga o [guia de deploy na Vercel](docs/VERCEL_DEPLOY.md). Esse caminho usa `server.js` e `vercel.json`, exige storage S3 e configuração específica de banco/SSL. A preparação no repositório não comprova que um deploy esteja ativo ou validado.
+
+**Servidor Node.js (modelo autohospedado, mantido como alternativa):** configure `NODE_ENV=production`, banco, segredos distintos de 32+ caracteres, `COOKIE_SECURE=true`, origem HTTPS e storage persistente. Para servir a SPA pelo backend, defina explicitamente `SERVE_FRONTEND=true`: o `.env.example` usa `false` para desenvolvimento.
 
 ```bash
 npm ci
@@ -196,7 +198,7 @@ npm start
 
 O ambiente de build precisa das dependências de desenvolvimento. O artefato de execução precisa de `server/`, `package.json`, `package-lock.json`, dependências de produção e `dist/` quando a SPA for servida pela API. Consulte o [guia de produção](docs/PRODUCTION.md) para proxy, TLS, backups e verificações de liberação.
 
-**Vercel + Supabase PostgreSQL + S3:** siga o [guia de deploy na Vercel](docs/VERCEL_DEPLOY.md). Esse caminho usa `server.js` e `vercel.json`, exige storage S3 e configuração específica de banco/SSL. A preparação no repositório não comprova que um deploy esteja ativo ou validado.
+**Vercel + Supabase PostgreSQL + S3:** o `vercel.json` fixa o preset de framework `fastify` e o entrypoint `server.js`; a SPA é empacotada dentro da função. Consulte o [guia de deploy na Vercel](docs/VERCEL_DEPLOY.md) para as variáveis de ambiente e os smoke tests.
 
 ## Dados legados
 

@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import config from '../config.js';
 import { withTransaction } from '../db/pool.js';
 import { getEntityDefinition, parseEntityPayload } from '../entities/definitions.js';
 import { normalizeTaskCompletion } from '../entities/task-completion.js';
 import { assertTaskDependenciesComplete } from './functions.js';
-import { allowedTaskPatch, canCreate, canDelete, canRead, canUpdate } from '../entities/permissions.js';
+import { allowedTaskPatch, canBulkCreate, canCreate, canDelete, canRead, canUpdate } from '../entities/permissions.js';
 import {
   bulkCreateEntities,
   createEntity,
@@ -16,6 +17,7 @@ import {
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { ENTITY_BULK_LIMIT } from '../lib/entity-limits.js';
 import { assertAnotherActiveAdmin } from '../services/admin-guard.js';
+import { enforceRateLimit } from '../services/rate-limit.js';
 import { authenticate } from './auth.js';
 
 const listQuerySchema = z.object({
@@ -132,6 +134,23 @@ export default async function entityRoutes(fastify) {
 
   fastify.post('/api/entities/:entity/bulk', { preHandler: authenticate }, async (request) => {
     const name = entityName(request);
+    // Bulk creation is only used by administrative imports. Any authenticated
+    // account could otherwise fill the database with thousands of rows at once.
+    if (!canBulkCreate(name, request.authUser)) {
+      throw forbidden('Only administrators can create records in bulk', 'PERMISSION_DENIED');
+    }
+    if (name === 'User') {
+      throw badRequest(
+        'Users are created through the team invitation flow, not the generic entity route',
+        'USER_CREATION_NOT_SUPPORTED',
+      );
+    }
+    await enforceRateLimit(request, {
+      action: 'entities.bulk',
+      identity: request.authUser.id,
+      maxAttempts: config.rateLimits.entityBulk.maxAttempts,
+      ipMaxAttempts: config.rateLimits.entityBulk.ipMaxAttempts,
+    });
     const rawItems = Array.isArray(request.body) ? request.body : request.body?.items;
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
       throw badRequest('A non-empty items array is required', 'INVALID_BULK_ITEMS');
@@ -168,6 +187,13 @@ export default async function entityRoutes(fastify) {
 
   fastify.post('/api/entities/:entity', { preHandler: authenticate }, async (request) => {
     const name = entityName(request);
+    if (name === 'User') {
+      // Accounts created without an invitation token could never sign in.
+      throw badRequest(
+        'Users are created through the team invitation flow, not the generic entity route',
+        'USER_CREATION_NOT_SUPPORTED',
+      );
+    }
     const payload = parseEntityPayload(name, request.body || {});
     const derived = deriveCreateFields(name, payload, request.authUser);
     if (!canCreate(name, request.authUser, derived)) throw forbidden('Permission denied', 'PERMISSION_DENIED');

@@ -80,6 +80,13 @@ export function allowedTaskPatch(user, patch) {
   );
 }
 
+// Bulk creation is reserved for administrators. The only consumer is the
+// administrative import, and an unrestricted endpoint would let any
+// authenticated account fill the database with thousands of rows at once.
+export function canBulkCreate(_entityName, user) {
+  return isAdmin(user);
+}
+
 export function taskMemberForTest(record, user) {
   return taskMember(record, user);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseServerEnvironment } from '../config.js';
+import { parseServerEnvironment, resolveDatabaseSslCa } from '../config.js';
 
 test('self-registration is disabled unless explicitly enabled', () => {
   const defaults = parseServerEnvironment({});
@@ -66,4 +66,30 @@ test('Vercel production limits uploads to fit the function request size', () => 
     }),
     /MAX_UPLOAD_BYTES must be 3 MiB or less on Vercel/,
   );
+});
+
+test('the S3 driver requires credentials in the configuration', () => {
+  assert.throws(
+    () => parseServerEnvironment({
+      STORAGE_DRIVER: 's3',
+      S3_BUCKET: 'sprintflow',
+    }),
+    /S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required/,
+  );
+  const parsed = parseServerEnvironment({
+    STORAGE_DRIVER: 's3',
+    S3_BUCKET: 'sprintflow',
+    S3_ACCESS_KEY_ID: 'key',
+    S3_SECRET_ACCESS_KEY: 'secret',
+  });
+  assert.equal(parsed.S3_BUCKET, 'sprintflow');
+});
+
+test('the database CA certificate is resolved while the process boots', () => {
+  assert.equal(resolveDatabaseSslCa(undefined), undefined);
+  assert.equal(
+    resolveDatabaseSslCa('-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----'),
+    '-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----',
+  );
+  assert.throws(() => resolveDatabaseSslCa('missing-ca.pem'), /DATABASE_SSL_CA: file not found/);
 });

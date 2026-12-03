@@ -133,45 +133,55 @@ async function updateUser(body, request) {
   if (input.userId !== actor.id && !isAdmin) throw forbidden('Permission denied', 'PERMISSION_DENIED');
   const target = await freshUser(input.userId);
   if (!target) throw notFound('User not found', 'NOT_FOUND');
+
+  // The profile fields are validated with the same contract used by the
+  // generic entity route, so an invalid value fails with a field-level error
+  // instead of a generic database error.
   const allowed = {};
   for (const field of ['initials', 'color', 'role_title', 'cells', 'photo_url']) {
-    if (Object.hasOwn(input.data, field)) allowed[field] = input.data[field];
+    if (!Object.hasOwn(input.data, field)) continue;
+    const parsed = parseEntityPayload('User', { [field]: input.data[field] }, { partial: true });
+    const value = parsed[field];
+    if (value === undefined) continue;
+    // `cells` is NOT NULL in the database, so clearing it means an empty list.
+    allowed[field] = value === null && field === 'cells' ? [] : value;
   }
   if (isAdmin && Object.hasOwn(input.data, 'role')) {
-    if (!['admin', 'user'].includes(input.data.role)) throw badRequest('Invalid role', 'VALIDATION_ERROR');
     allowed.role = input.data.role;
   }
+  if (!Object.keys(allowed).length) return { user: safeUser(target) };
+
   const updated = await withTransaction(async (client) => {
     if (allowed.role === 'user') {
       await assertAnotherActiveAdmin(client, target.id);
     }
+    const values = [target.id];
+    const assignments = [];
+    for (const [field, value] of Object.entries(allowed)) {
+      values.push(value);
+      assignments.push(`"${field}" = $${values.length}`);
+    }
     const result = await client.query(
-    `UPDATE users SET
-       initials = COALESCE($2, initials),
-       color = COALESCE($3, color),
-       role_title = COALESCE($4, role_title),
-       cells = COALESCE($5, cells),
-       photo_url = COALESCE($6, photo_url),
-       role = COALESCE($7, role),
-       updated_date = now()
-     WHERE id = $1 RETURNING *`,
-    [
-      target.id,
-      allowed.initials ?? null,
-      allowed.color ?? null,
-      allowed.role_title ?? null,
-      allowed.cells ?? null,
-      allowed.photo_url ?? null,
-      allowed.role ?? null,
-    ],
+      `UPDATE users SET ${assignments.join(', ')}, updated_date = now()
+        WHERE id = $1 RETURNING *`,
+      values,
     );
-  if (Object.hasOwn(allowed, 'photo_url')) {
-    await linkFilesToEntity(client, {
-      entityType: 'User',
-      entityId: target.id,
-      urls: [allowed.photo_url],
-    });
-  }
+    if (Object.hasOwn(allowed, 'photo_url')) {
+      if (allowed.photo_url) {
+        await linkFilesToEntity(client, {
+          entityType: 'User',
+          entityId: target.id,
+          urls: [allowed.photo_url],
+        });
+      } else {
+        // Clearing the photo releases the previously linked file.
+        await client.query(
+          `UPDATE files SET entity_type = NULL, entity_id = NULL
+            WHERE entity_type = 'User' AND entity_id = $1`,
+          [target.id],
+        );
+      }
+    }
     return result.rows[0];
   });
   return { user: safeUser(updated) };
@@ -333,11 +343,11 @@ async function backupData(request, {
   const actor = await freshUser(request.authUser.id, database);
   if (!actor || actor.role !== 'admin') throw forbidden('Only administrators can export backups', 'PERMISSION_DENIED');
 
-  const runTransaction = transaction || ((work) => withTransaction(async (client) => {
+  const runTransaction = transaction || ((work) => withTransaction(
+    (client) => work(client),
     // Counts and all pages must describe the same database snapshot.
-    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    return work(client);
-  }));
+    { isolation: 'REPEATABLE READ READ ONLY' },
+  ));
 
   return runTransaction(async (client) => {
     const data = {};
@@ -390,6 +400,13 @@ async function backupData(request, {
         total_exported: totalExported,
         entities: entityReports,
       },
+      // Password hashes and encrypted phone numbers are never exported. A
+      // restore therefore requires a password reset for every account.
+      omitted_fields: ['users.password_hash', 'users.phone_encrypted'],
+      restore_requirements: [
+        'Every restored account must complete a password reset before signing in.',
+        'At least one restored account must keep the administrator role.',
+      ],
       data,
     };
   });

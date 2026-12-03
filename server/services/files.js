@@ -1,6 +1,7 @@
-import { createReadStream } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import config from '../config.js';
@@ -26,11 +27,21 @@ export function createLocalAdapter({ root = config.LOCAL_STORAGE_PATH } = {}) {
     async put({ key, body }) {
       const target = localStoragePath(storageRoot, key);
       await mkdir(dirname(target), { recursive: true });
-      const chunks = [];
-      for await (const chunk of body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      const buffer = Buffer.concat(chunks);
-      await writeFile(target, buffer, { flag: 'wx' });
-      return { key, size: buffer.length };
+      // The upload is streamed to disk instead of being buffered in memory.
+      // The `wx` flag keeps the exclusive-create guarantee of the previous
+      // implementation, so an existing key is never overwritten.
+      let size = 0;
+      await pipeline(
+        body,
+        async function* countChunks(source) {
+          for await (const chunk of source) {
+            size += chunk.length;
+            yield chunk;
+          }
+        },
+        createWriteStream(target, { flags: 'wx' }),
+      );
+      return { key, size };
     },
     async exists({ key }) {
       try {
@@ -38,6 +49,16 @@ export function createLocalAdapter({ root = config.LOCAL_STORAGE_PATH } = {}) {
         return info.isFile();
       } catch (error) {
         if (error.code === 'ENOENT') return false;
+        throw error;
+      }
+    },
+    async head({ key }) {
+      try {
+        const info = await stat(localStoragePath(storageRoot, key));
+        if (!info.isFile()) return null;
+        return { size: info.size };
+      } catch (error) {
+        if (error.code === 'ENOENT') return null;
         throw error;
       }
     },
@@ -62,8 +83,21 @@ export function createS3Adapter() {
   return {
     driver: 's3',
     async put({ key, body, mimeType }) {
+      // The body is kept in memory because the S3 request needs a known
+      // content length. The multipart limit already caps it at
+      // MAX_UPLOAD_BYTES, and the check below repeats that bound.
       const chunks = [];
-      for await (const chunk of body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      let size = 0;
+      for await (const chunk of body) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        size += buffer.length;
+        if (size > config.MAX_UPLOAD_BYTES) {
+          const error = new Error('The uploaded file exceeds the configured limit');
+          error.code = 'FILE_TOO_LARGE';
+          throw error;
+        }
+        chunks.push(buffer);
+      }
       const buffer = Buffer.concat(chunks);
       await client.send(new PutObjectCommand({
         Bucket: config.S3_BUCKET,
@@ -81,6 +115,17 @@ export function createS3Adapter() {
       } catch (error) {
         if (error?.$metadata?.httpStatusCode === 404 || error?.name === 'NotFound' || error?.name === 'NoSuchKey') {
           return false;
+        }
+        throw error;
+      }
+    },
+    async head({ key }) {
+      try {
+        const result = await client.send(new HeadObjectCommand({ Bucket: config.S3_BUCKET, Key: key }));
+        return { size: Number(result.ContentLength ?? 0) };
+      } catch (error) {
+        if (error?.$metadata?.httpStatusCode === 404 || error?.name === 'NotFound' || error?.name === 'NoSuchKey') {
+          return null;
         }
         throw error;
       }
