@@ -37,6 +37,8 @@ consulte [PRODUCTION.md](PRODUCTION.md).
 3. Manter os comandos detectados no `vercel.json`; o build executa `npm run build` e a SPA é empacotada dentro da função. Confirmar no painel que o Framework Preset aparece como **Fastify** e que o Output Directory está vazio.
 4. Escolher um plano que permita o uso pretendido pela equipe e habilitar proteção de deploy para previews enquanto eles usarem dados reais.
 5. Escolher o domínio estável que a equipe utilizará. O valor exato desse domínio será usado em `APP_ORIGIN`.
+6. Para homologação, usar um projeto Vercel separado (por exemplo, `sprintflow-homolog`) ligado ao branch `main` e somente ao banco, bucket e segredos de teste. O primeiro deploy de um projeto Vercel novo é um deploy de Production dentro daquele projeto; não o apontar para recursos de produção.
+7. Usar um domínio estável de homologação e permitir que o colega de aceite acesse esse domínio. A autenticação da aplicação continua ativa; a proteção de deploy da Vercel não pode bloquear o colega.
 
 ### 2. Bucket S3 compatível
 
@@ -58,10 +60,10 @@ Configurar para Production; não colar segredos no Git ou em mensagens:
 | `API_BASE_URL` | igual a `APP_ORIGIN` no modelo de mesma origem |
 | `COOKIE_SECURE` | `true` |
 | `SERVE_FRONTEND` | `true` |
-| `DATABASE_URL` | URI do Session Pooler do Supabase; manter username, database e senha codificados conforme fornecidos |
+| `DATABASE_URL` | URI do Transaction Pooler do Supabase (porta `6543`), recomendado para funções serverless; manter username, database e senha codificados conforme fornecidos |
 | `DATABASE_SSL` | `true` |
 | `DATABASE_SSL_CA` | conteúdo PEM do certificado CA usado na conexão Supabase |
-| `DATABASE_POOL_MAX` | `3` como ponto inicial para limitar conexões por instância serverless |
+| `DATABASE_POOL_MAX` | `1` como ponto inicial; aumentar somente se houver evidência de fila por conexão na instância |
 | `SESSION_SECRET` | segredo aleatório com pelo menos 32 caracteres, estável entre deploys |
 | `ENCRYPTION_KEY` | outro segredo aleatório, diferente de `SESSION_SECRET`, estável entre deploys |
 | `STORAGE_DRIVER` | `s3` |
@@ -74,6 +76,10 @@ Configurar para Production; não colar segredos no Git ou em mensagens:
 | `ALLOW_SELF_REGISTRATION` | `false` |
 
 Deixar SMS, LLM e OIDC sem configuração se não forem usados no piloto. SMTP pode ser omitido se a equipe não depender de convite, OTP, recuperação de senha ou notificações por e-mail; sem SMTP, as mensagens ficam na outbox.
+
+O SprintFlow usa autenticação própria, com usuários e sessões no PostgreSQL; não usa Supabase Auth para o login da aplicação. Em uma base de homologação vazia, `/setup` não funciona em produção. Para criar o primeiro administrador, configure SMTP, habilite temporariamente `ALLOW_SELF_REGISTRATION=true` apenas na homologação, registre e verifique uma conta de teste e execute `node server/scripts/promote-admin.js --email <email>` apontando para o mesmo banco de teste. Depois, volte `ALLOW_SELF_REGISTRATION=false` e faça novo deploy. Sem SMTP, o cadastro coloca o código de verificação na outbox e a pessoa não consegue concluir o login pelo fluxo normal.
+
+Execute `npm run db:migrate` uma vez, como operação de implantação, contra o banco de teste antes de abrir a aplicação. O servidor não aplica migrações automaticamente ao iniciar. Para o runtime da Vercel, copie a URI do Transaction Pooler no painel **Connect** do Supabase; para uma operação local de migração, use uma URI de conexão que permita executar a migração e nunca a salve no Git.
 
 ### 4. Banco e dados
 

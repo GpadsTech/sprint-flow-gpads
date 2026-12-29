@@ -5,7 +5,7 @@
   "outputDirectory": null,
   "functions": {
     "server.js": {
-      "includeFiles": ["dist/**"],
+      "includeFiles": "dist/**",
       "maxDuration": 30
     }
   },
