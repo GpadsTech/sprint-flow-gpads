@@ -42,3 +42,4 @@ base44/.app.jsonc
 # Locally installed legacy tooling
 /.agents/
 /skills-lock.json
+.env*

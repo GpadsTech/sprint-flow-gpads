@@ -14,4 +14,4 @@ const [{ default: config }, { buildApp }] = await Promise.all([
 ]);
 
 const app = await buildApp({ fastifyFactory: Fastify });
-await app.listen({ host: config.HOST, port: config.PORT });
+app.listen({ host: config.HOST, port: config.PORT });
