@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "overrides": {
+    "content-disposition": "2.0.1"
+  },
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
     "dev:web": "vite",
