@@ -13,15 +13,10 @@ test('the Vercel configuration pins the Fastify framework preset', () => {
   assert.equal(vercelConfig.framework, 'fastify');
 });
 
-test('the Vercel configuration serves the SPA from the function bundle', () => {
+test('the Vercel Fastify preset uses its root entrypoint without an API-only function override', () => {
   assert.equal(vercelConfig.outputDirectory, null);
   assert.equal(vercelConfig.buildCommand, 'npm run build');
-  const functionConfig = vercelConfig.functions?.['server.js'];
-  assert.ok(functionConfig, 'the server.js function must be configured');
-  assert.ok(
-    functionConfig.includeFiles.includes('dist/**'),
-    'the built SPA must be shipped inside the function bundle',
-  );
+  assert.equal(vercelConfig.functions, undefined);
 });
 
 test('the Vercel entrypoint imports fastify directly', () => {

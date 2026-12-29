@@ -13,16 +13,17 @@ consulte [PRODUCTION.md](PRODUCTION.md).
 - O preset Fastify da Vercel só aceita um entrypoint cujo próprio código importe
   `fastify`. Por isso `server.js` importa `fastify` e repassa a fábrica para
   `buildApp`; o teste `server/test/vercel-deploy.test.js` trava esse contrato.
-- Fastify serve a SPA de `dist/` e as rotas `/api` na mesma origem. O build da SPA
-  viaja dentro do bundle da função (`includeFiles: ["dist/**"]`), porque não há
-  diretório de saída estático na Vercel.
+- Fastify serve a SPA de `dist/` e as rotas `/api` na mesma origem. O preset
+  Fastify detecta `server.js` na raiz e cria a função da aplicação; não configure
+  `functions.server.js`, pois os padrões de `functions` precisam corresponder a
+  arquivos-fonte de funções em `api/`.
 - PostgreSQL continua no Supabase; sessões e limitadores ficam no banco, não na memória da função.
 - Uploads usam bucket S3 privado. O filesystem das funções não é usado para persistência.
 - Uploads ficam limitados a 3 MiB para caber no limite padrão de request da função sem depender do beta de payload ampliado.
 
 ## Preparação já presente no repositório
 
-- `vercel.json` define build, preset de framework, arquivos da SPA incluídos na função, duração e cabeçalhos básicos.
+- `vercel.json` define build, preset de framework e cabeçalhos básicos. A duração padrão da função pode ser ajustada em **Settings → Functions** na Vercel.
 - A função reaproveita o Fastify e seus hooks de autenticação, CSRF e autorização.
 - Em produção na Vercel, a configuração recusa storage local ou uploads maiores que 3 MiB.
 - `DATABASE_SSL_CA` aceita caminho de arquivo local ou conteúdo PEM, para cadastrar o CA do Supabase como variável da Vercel.
@@ -34,9 +35,11 @@ consulte [PRODUCTION.md](PRODUCTION.md).
 
 1. Enviar este código para um repositório Git privado.
 2. Importar o repositório na Vercel com a raiz do projeto na pasta que contém `package.json` e `vercel.json`.
-3. Manter os comandos detectados no `vercel.json`; o build executa `npm run build` e a SPA é empacotada dentro da função. Confirmar no painel que o Framework Preset aparece como **Fastify** e que o Output Directory está vazio.
+3. Manter o Framework Preset como **Fastify**, o Build Command como `npm run build` e o Output Directory vazio. Não adicionar uma entrada `functions.server.js`: o `server.js` da raiz é detectado pelo preset Fastify. Depois do deploy, confirmar que a raiz e os assets da SPA carregam.
 4. Escolher um plano que permita o uso pretendido pela equipe e habilitar proteção de deploy para previews enquanto eles usarem dados reais.
 5. Escolher o domínio estável que a equipe utilizará. O valor exato desse domínio será usado em `APP_ORIGIN`.
+6. Para homologação, usar um projeto Vercel separado (por exemplo, `sprintflow-homolog`) ligado ao branch `main` e somente ao banco, bucket e segredos de teste. O primeiro deploy de um projeto Vercel novo é um deploy de Production dentro daquele projeto; não o apontar para recursos de produção.
+7. Usar um domínio estável de homologação e permitir que o colega de aceite acesse esse domínio. A autenticação da aplicação continua ativa; a proteção de deploy da Vercel não pode bloquear o colega.
 
 ### 2. Bucket S3 compatível
 
@@ -58,10 +61,10 @@ Configurar para Production; não colar segredos no Git ou em mensagens:
 | `API_BASE_URL` | igual a `APP_ORIGIN` no modelo de mesma origem |
 | `COOKIE_SECURE` | `true` |
 | `SERVE_FRONTEND` | `true` |
-| `DATABASE_URL` | URI do Session Pooler do Supabase; manter username, database e senha codificados conforme fornecidos |
+| `DATABASE_URL` | URI do Transaction Pooler do Supabase (porta `6543`), recomendado para funções serverless; manter username, database e senha codificados conforme fornecidos |
 | `DATABASE_SSL` | `true` |
 | `DATABASE_SSL_CA` | conteúdo PEM do certificado CA usado na conexão Supabase |
-| `DATABASE_POOL_MAX` | `3` como ponto inicial para limitar conexões por instância serverless |
+| `DATABASE_POOL_MAX` | `1` como ponto inicial; aumentar somente se houver evidência de fila por conexão na instância |
 | `SESSION_SECRET` | segredo aleatório com pelo menos 32 caracteres, estável entre deploys |
 | `ENCRYPTION_KEY` | outro segredo aleatório, diferente de `SESSION_SECRET`, estável entre deploys |
 | `STORAGE_DRIVER` | `s3` |
@@ -74,6 +77,10 @@ Configurar para Production; não colar segredos no Git ou em mensagens:
 | `ALLOW_SELF_REGISTRATION` | `false` |
 
 Deixar SMS, LLM e OIDC sem configuração se não forem usados no piloto. SMTP pode ser omitido se a equipe não depender de convite, OTP, recuperação de senha ou notificações por e-mail; sem SMTP, as mensagens ficam na outbox.
+
+O SprintFlow usa autenticação própria, com usuários e sessões no PostgreSQL; não usa Supabase Auth para o login da aplicação. Em uma base de homologação vazia, `/setup` não funciona em produção. Para criar o primeiro administrador, configure SMTP, habilite temporariamente `ALLOW_SELF_REGISTRATION=true` apenas na homologação, registre e verifique uma conta de teste e execute `node server/scripts/promote-admin.js --email <email>` apontando para o mesmo banco de teste. Depois, volte `ALLOW_SELF_REGISTRATION=false` e faça novo deploy. Sem SMTP, o cadastro coloca o código de verificação na outbox e a pessoa não consegue concluir o login pelo fluxo normal.
+
+Execute `npm run db:migrate` uma vez, como operação de implantação, contra o banco de teste antes de abrir a aplicação. O servidor não aplica migrações automaticamente ao iniciar. Para o runtime da Vercel, copie a URI do Transaction Pooler no painel **Connect** do Supabase; para uma operação local de migração, use uma URI de conexão que permita executar a migração e nunca a salve no Git.
 
 ### 4. Banco e dados
 
@@ -89,8 +96,8 @@ Deixar SMS, LLM e OIDC sem configuração se não forem usados no piloto. SMTP p
    importar `fastify` diretamente — restaurá-lo antes de novo deploy.
 2. Em `/api/health`, confirmar resposta da API e conexão ao Supabase.
 3. Abrir a raiz do site e confirmar que a SPA carrega (o HTML e os assets com hash
-   precisam estar no bundle da função). Se a API responder mas a SPA der 404,
-   conferir se `dist/**` foi incluído no bundle e se o Output Directory está vazio.
+   precisam estar disponíveis no deployment). Se a API responder mas a SPA der 404,
+   conferir os logs do build, a detecção do preset Fastify e o Output Directory vazio.
 4. Entrar com o administrador e conferir projetos, sprints e tarefas importados.
 5. Validar autorização de um usuário comum e negar uma operação administrativa a essa conta.
 6. Enviar um arquivo pequeno, baixá-lo com usuário autorizado e confirmar que o objeto continua no bucket.
