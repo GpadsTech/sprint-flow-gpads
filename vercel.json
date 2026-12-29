@@ -3,12 +3,6 @@
   "framework": "fastify",
   "buildCommand": "npm run build",
   "outputDirectory": null,
-  "functions": {
-    "server.js": {
-      "includeFiles": "dist/**",
-      "maxDuration": 30
-    }
-  },
   "headers": [
     {
       "source": "/(.*)",
